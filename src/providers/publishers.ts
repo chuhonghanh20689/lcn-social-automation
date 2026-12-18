@@ -1,9 +1,12 @@
 import { env } from '../config.js';
+import { ensurePinterestAccessToken } from '../pinterest-auth.js';
 import * as fs from 'node:fs';
 async function jsonRequest(url:string,init:RequestInit){const r=await fetch(url,init);const j=await r.json() as any;if(!r.ok||j.error)throw new Error(`API ${r.status}: ${JSON.stringify(j)}`);return j;}
 export async function pinterest(imageUrl:string,title:string,description:string,link:string){
- if(!env.pinterestToken||!env.pinterestBoard)throw new Error('Pinterest token or board ID missing.');
- const j=await jsonRequest('https://api.pinterest.com/v5/pins',{method:'POST',headers:{authorization:`Bearer ${env.pinterestToken}`,'content-type':'application/json'},body:JSON.stringify({board_id:env.pinterestBoard,title,description,link,media_source:{source_type:'image_url',url:imageUrl}})});
+ if(!env.pinterestBoard)throw new Error('Pinterest board ID missing. Run npm run pinterest:boards to verify/create a board for the currently authorized account.');
+ const token=await ensurePinterestAccessToken();
+ const base=pinterestApiBase();
+ const j=await jsonRequest(`${base}/pins`,{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({board_id:env.pinterestBoard,title,description,link,media_source:{source_type:'image_url',url:imageUrl}})});
  return String(j.id);
 }
 async function meta(path:string,body:URLSearchParams){return jsonRequest(`https://graph.facebook.com/${env.graphVersion}/${path}`,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body});}
@@ -36,9 +39,9 @@ function pinterestApiBase(){
   : 'https://api.pinterest.com/v5';
 }
 async function pinterestRequest(path:string,init:RequestInit={}){
- if(!env.pinterestToken)throw new Error('PINTEREST_ACCESS_TOKEN is missing.');
+ const accessToken=await ensurePinterestAccessToken();
  const url=path.startsWith('http')?path:`${pinterestApiBase()}${path}`;
- const headers={authorization:`Bearer ${env.pinterestToken}`,accept:'application/json','content-type':'application/json',...(init.headers||{})};
+ const headers={authorization:`Bearer ${accessToken}`,accept:'application/json','content-type':'application/json',...(init.headers||{})};
  let attempt=0;
  while(true){
   const r=await fetch(url,{...init,headers});
@@ -64,6 +67,9 @@ export async function pinterestMultiImage(imageUrls:string[],title:string,descri
   media_source:{source_type:'multiple_image_urls',items:imageUrls.map(url=>({url}))}
  })});
  return String(j.id);
+}
+export async function getPinterestAccount(){
+ return pinterestRequest('/user_account',{method:'GET'});
 }
 export async function listPinterestBoards(){
  const all:any[]=[]; let bookmark:string|undefined; const seen=new Set<string>(); let page=0;

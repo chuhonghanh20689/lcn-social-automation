@@ -1,6 +1,6 @@
 {
   "name": "lcn-social-automation",
-  "version": "1.8.3",
+  "version": "1.9.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,9 @@
     "etsy:auth": "tsx src/etsy-auth.ts",
     "etsy:sections:refresh": "tsx src/etsy-sections-sync.ts --refresh-cache",
     "etsy:sections:refresh:apply": "tsx src/etsy-sections-sync.ts --refresh-cache --apply",
+    "pinterest:auth": "tsx src/pinterest-cli.ts auth",
     "pinterest:boards": "tsx src/pinterest-cli.ts boards",
+    "pinterest:account": "tsx src/pinterest-cli.ts account",
     "pinterest:preview": "tsx src/pinterest-cli.ts preview",
     "pinterest:publish": "tsx src/pinterest-cli.ts publish"
   },

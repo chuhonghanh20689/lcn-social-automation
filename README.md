@@ -53,8 +53,28 @@ Use an Etsy Open API app keystring, shared secret and OAuth access/refresh token
 ## Gemini (optional)
 `GEMINI_API_KEY` is optional. Without it, the app creates deterministic concise copy from listing title, description and tags. With it, Gemini summarizes the listing and removes boilerplate. Final fields are clipped and validated after hashtags and Share & Save URL are added.
 
-## Pinterest
-Create/authorize a Pinterest developer app with Pins write permission. Configure `PINTEREST_ACCESS_TOKEN` and the destination `PINTEREST_BOARD_ID`. Image URL must be publicly fetchable.
+## Pinterest OAuth authentication
+
+The app uses Pinterest OAuth Authorization Code flow. Keep `PINTEREST_ENV=sandbox` while testing; the authorization page is Pinterest's official OAuth page and the token exchange/API calls use the matching Sandbox API host.
+
+1. In Pinterest Developers, open **My apps → Love Coated Nail Content Automation → Manage → Configure**.
+2. Copy the app's **App ID** and **App Secret** into `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` in your local `.env` file. Never commit or share the secret.
+3. Under **Redirect URIs**, add this exact value and save it: `http://localhost:3004/oauth/pinterest/callback`.
+4. Set `PINTEREST_REDIRECT_URI` to the same exact value in `.env`. Keep `PINTEREST_ENV=sandbox` for the current Sandbox testing app.
+5. In the project folder, run `npm run pinterest:auth`. The terminal prints the Pinterest authorization URL. Copy it and open it in the Chrome profile for the Pinterest account you intend to connect, then click **Give access**. The app deliberately does not launch the default browser automatically, to avoid selecting the wrong Chrome profile.
+6. Pinterest redirects to the local callback. The app exchanges the one-time code for an access token and refresh token and saves them in `.env`; it creates a timestamped `.env` backup first.
+7. Run `npm run pinterest:boards` to verify the connection and list/create the Sandbox board, then run `npm run pinterest:preview` before publishing.
+
+Requested scopes are `boards:read`, `boards:write`, `pins:write`, and `user_accounts:read`. These cover listing/creating the destination board, publishing Pins, and showing the authorized account. The app refreshes the access token when it approaches expiry and saves the refreshed token pair to `.env`.
+
+Commands:
+- `npm run pinterest:auth` — connect/re-authorize Pinterest through OAuth.
+- `npm run pinterest:account` — show which Pinterest account the current token authorizes.
+- `npm run pinterest:boards` — verify access and list available boards.
+- `npm run pinterest:preview` — preview a multi-image Pin without publishing.
+- `npm run pinterest:publish` — publish one multi-image Pin.
+
+The callback listener runs only on your local computer at `127.0.0.1:3004`; it is not a public web server. Keep `.env` private and do not show App Secret or tokens in the Pinterest review video. The callback URI must match the Pinterest Developer configuration exactly.
 
 ## Meta
 Configure a Meta app, a Facebook Page access token with Page publishing permissions, Page ID, and Instagram Professional account ID with Content Publishing permissions. The Instagram account must be eligible for API publishing. Meta tokens may expire; reauthorization is required when rejected.

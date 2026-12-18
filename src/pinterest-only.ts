@@ -5,6 +5,7 @@ import { readListings } from './providers/sheets.js';
 import { getListing } from './providers/etsy.js';
 import { generateCopy, validateCopy } from './services/content.js';
 import { pinterestMultiImage, listPinterestBoards, ensurePinterestSandboxBoard } from './providers/publishers.js';
+import { ensurePinterestAccessToken } from './pinterest-auth.js';
 
 const eq=(a:string,b:string)=>a.trim().toLocaleLowerCase()===b.trim().toLocaleLowerCase();
 const pick=<T>(items:T[])=>items[Math.floor(Math.random()*items.length)];
@@ -31,7 +32,7 @@ function requireBase(){
 }
 
 export async function showBoards(){
- if(!env.pinterestToken)throw new Error('Add PINTEREST_ACCESS_TOKEN to .env first.');
+ await ensurePinterestAccessToken();
  const boards=await listPinterestBoards();
  console.log(`Pinterest Sandbox boards found: ${boards.length}`);
  for(const b of boards)console.log(`${b.name} | ID: ${b.id} | privacy: ${b.privacy}`);
@@ -43,7 +44,7 @@ export async function showBoards(){
 
 export async function runPinterestOnly(publish:boolean){
  requireBase();
- if(!env.pinterestToken)throw new Error('PINTEREST_ACCESS_TOKEN is missing.');
+ await ensurePinterestAccessToken();
  if(publish&&!env.pinterestBoard){
   console.log('No Sandbox board ID configured. Creating or reusing the LCN Automation Sandbox board...');
   await ensurePinterestSandboxBoard();
