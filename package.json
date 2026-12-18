@@ -1,0 +1,32 @@
+{
+  "name": "lcn-social-automation",
+  "version": "1.8.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "run": "tsx src/index.ts --once",
+    "schedule": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "google:check": "tsx src/google-check.ts",
+    "etsy:sections:preview": "tsx src/etsy-sections-sync.ts",
+    "etsy:sections:apply": "tsx src/etsy-sections-sync.ts --apply",
+    "etsy:auth": "tsx src/etsy-auth.ts",
+    "etsy:sections:refresh": "tsx src/etsy-sections-sync.ts --refresh-cache",
+    "etsy:sections:refresh:apply": "tsx src/etsy-sections-sync.ts --refresh-cache --apply",
+    "pinterest:boards": "tsx src/pinterest-cli.ts boards",
+    "pinterest:preview": "tsx src/pinterest-cli.ts preview",
+    "pinterest:publish": "tsx src/pinterest-cli.ts publish"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.2.0",
+    "dotenv": "^17.2.2",
+    "googleapis": "^150.0.1",
+    "node-cron": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.5.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.2"
+  }
+}
