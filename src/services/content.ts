@@ -143,10 +143,13 @@ export async function generateCopy(p:ListingInput):Promise<Copy>{
  const igBody=makeShortBody(ai?.instagramCaption||'',p,190);
 
  const pinterestDescription=appendHashtags(pinBody,pinterestTags,Math.min(350,env.pinDescriptionMax));
- const fbUrlSuffix=`\n\nShop here: ${p.url}`;
- const igUrlSuffix=`\n\nShop here: ${p.url}`;
- const facebookCaption=appendHashtags(fbBody,pinterestTags,Math.max(0,Math.min(env.facebookCaptionMax,700)-fbUrlSuffix.length))+fbUrlSuffix;
- const instagramCaption=appendHashtags(igBody,socialTags,Math.max(0,Math.min(env.instagramCaptionMax,600)-igUrlSuffix.length))+igUrlSuffix;
+ // Facebook Page and Instagram do not have a separate destination-link field.
+ // Put the product URL first so the CTA is immediately visible; include it in
+ // the character budget before appending the platform caption and hashtags.
+ const fbUrlPrefix=`Shop here: ${p.url}\n\n`;
+ const igUrlPrefix=`Shop here: ${p.url}\n\n`;
+ const facebookCaption=fbUrlPrefix+appendHashtags(fbBody,pinterestTags,Math.max(0,Math.min(env.facebookCaptionMax,700)-fbUrlPrefix.length));
+ const instagramCaption=igUrlPrefix+appendHashtags(igBody,socialTags,Math.max(0,Math.min(env.instagramCaptionMax,600)-igUrlPrefix.length));
 
  const result:Copy={pinterestTitle:title,pinterestDescription,facebookCaption,instagramCaption,hashtags:socialTags};
  validateCopy(result);

@@ -1,3 +1,17 @@
+## v1.9.7 — First-image text overlay across all platforms
+
+- Adds configurable top and bottom ivory text labels to the first image after the shared random image order is selected.
+- Applies the same first-image overlay to Pinterest, Facebook Page, and Instagram; Pinterest-only publishing is included.
+- Leaves every remaining image unchanged and preserves the original image URLs in retry records.
+- Uses signed Cloudinary uploads with credentials stored locally in `.env`; the original Etsy image is never overwritten.
+
+## v1.9.6 — Shared multi-image publishing
+
+- `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END` now select the same inclusive Etsy image range for Pinterest, Facebook Page, and Instagram.
+- Pinterest publishes a multi-image Pin, Facebook publishes one Page album post, and Instagram publishes one carousel post.
+- The selected image URLs and randomized order are saved with each run so retries use the same images and do not duplicate platforms already marked successful.
+- Facebook Page and Instagram captions retain the `Shop here: URL` prefix at the beginning.
+
 # LCN Social Automation v1.2 — Google OAuth update
 
 ## Google-first setup
@@ -76,14 +90,34 @@ Commands:
 
 The callback listener runs only on your local computer at `127.0.0.1:3004`; it is not a public web server. Keep `.env` private and do not show App Secret or tokens in the Pinterest review video. The callback URI must match the Pinterest Developer configuration exactly.
 
-## Meta
-Configure a Meta app, a Facebook Page access token with Page publishing permissions, Page ID, and Instagram Professional account ID with Content Publishing permissions. The Instagram account must be eligible for API publishing. Meta tokens may expire; reauthorization is required when rejected.
+## Meta — Facebook Page + Instagram Professional OAuth
+
+This project supports the Facebook Login flow for an Instagram Professional account linked to the target Facebook Page. Configure a Meta app with Facebook Login and the required Instagram Graph API product/use case. The local callback must be registered exactly as `http://localhost:3005/oauth/meta/callback`.
+
+Set these values in `.env` before connecting. Copy the App ID and App Secret from Meta Developer → App settings → Basic; do not put the App Secret in source code or share it.
+
+```env
+META_APP_ID=your_meta_app_id
+META_APP_SECRET=your_meta_app_secret
+META_REDIRECT_URI=http://localhost:3005/oauth/meta/callback
+META_PAGE_NAME=Love Coated Nail
+META_OAUTH_SCOPES=pages_show_list,pages_read_engagement,pages_manage_posts,business_management,instagram_basic,instagram_content_publish
+META_GRAPH_VERSION=v27.0
+```
+
+The app must be in Development mode for this initial test, and the Facebook profile authorizing the app must have a role on the Meta app and access to the target Page. For a localhost callback in Development mode, Meta automatically allows localhost redirects; the `Valid OAuth redirect URIs` field may remain empty if Meta displays that notice. Keep the callback URL in `.env` exactly as shown.
+
+Run `npm run meta:auth`. The helper prints an authorization URL instead of opening the default browser, so open it in the Chrome profile that manages the Love Coated Nail Page. Approve the requested Page and Instagram permissions. The helper exchanges the authorization code for a long-lived user token, follows Page-list pagination, identifies the target Page and its linked Instagram Professional account, then saves the Page token and IDs to `.env` (with a timestamped backup). The local callback listener binds only to `localhost` on port 3005.
+
+Run `npm run meta:account` to verify the Page and linked Instagram account. `npm run meta:auth` is required again if Meta revokes the grant or the user token expires. Keep `.env` private. Do not set `PUBLISH_ENABLED=true` until Facebook and Instagram have each been tested deliberately; the scheduler can publish live posts when that flag is enabled.
+
+The current publishers create a Facebook Page photo album and an Instagram carousel using the shared Etsy image range configured by `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END`. Instagram requires publicly fetchable image URLs. Reels publishing is not included. Facebook Page photo publishing requires `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`; Instagram publishing uses `instagram_basic` and `instagram_content_publish` with the linked Professional account. See the official [Page Photos API](https://developers.facebook.com/docs/graph-api/reference/page/photos/) and [Instagram API changelog](https://developers.facebook.com/docs/instagram/platform/instagram-api/changelog/).
 
 ## Character counting
 All final caption/title fields are validated using JavaScript string length (UTF-16 code units), including spaces, punctuation, line breaks, hashtags and any URL inside that field. Pinterest destination URL is sent as the Pin `link` field, not counted as part of Pin description. Facebook and Instagram Share & Save URLs are included in caption counts. Instagram caption max is 2,200; Pinterest title 100 and description 800; Facebook uses a configurable operational cap of 2,000 (not a claim about Meta's hard API maximum).
 
 ## SQLite
-History is stored in `data/social-automation.sqlite`. Keep this directory on persistent storage and back it up. It tracks per-platform statuses and post IDs, selected image, generated copy and errors.
+History is stored in `data/social-automation.sqlite`. Keep this directory on persistent storage and back it up. It tracks per-platform statuses and post IDs, the selected image set, generated copy and errors.
 
 ## Safety notes
 - Keep `PUBLISH_ENABLED=false` until all preview data is checked.
@@ -134,7 +168,7 @@ Configure:
 - `ACTIVE_SECTION=Bridal` (must match the Section cell in Google Sheets)
 - `PINTEREST_ACCESS_TOKEN` with `boards:read`, `pins:write` (Pinterest recommends `boards:read`, `boards:write`, `pins:read`, `pins:write` for organic Pins)
 - `PINTEREST_BOARD_ID` (get IDs using `npm run pinterest:boards`)
-- `PINTEREST_IMAGE_START=1` and `PINTEREST_IMAGE_END=3` (inclusive Etsy image positions; e.g. 2-5 selects images 2, 3, 4 and 5)
+- `PINTEREST_IMAGE_START=1` and `PINTEREST_IMAGE_END=4` (shared inclusive Etsy image range for Pinterest, Facebook Page albums, and Instagram carousels; e.g. 1-4 selects images 1, 2, 3 and 4)
 
 This stage creates **one multi-image Pin containing the configured Etsy image range** (for example, 1-3) for one randomly selected listing whose Google Sheet Status is not `Posted` and which has not already been successfully published to Pinterest in SQLite. The Pin links to the listing's Etsy Share & Save URL. It does not publish to Facebook/Instagram and does not mark the shared Google Sheet Status as `Posted`, because the other platforms have not yet completed.
 
@@ -145,7 +179,7 @@ Commands:
 
 A successful Pinterest-only post is recorded in `data/social-automation.sqlite`; later runs skip that listing to prevent duplicate Pins. This stage intentionally does not reset Section Status. Once Facebook and Instagram are integrated, the shared Status will be marked `Posted` only after all required platforms succeed.
 
-Pinterest Create Pin requires `pins:write`; board discovery requires `boards:read`. The image URLs must be publicly fetchable by Pinterest. Multi-image Pins use the API media source `multiple_image_urls` with 2-5 image URL items. Configure an inclusive image range using `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END`; the selected range must contain 2-5 images and exist on the listing. See the official [Create Pin API](https://developer.pinterest.com/docs/api/v5/pins-create/) and [organic content guide](https://developers.pinterest.com/docs/work-with-organic-content-and-users/create-boards-and-pins/).
+Pinterest Create Pin requires `pins:write`; board discovery requires `boards:read`. The image URLs must be publicly fetchable by Pinterest. Multi-image Pins use the API media source `multiple_image_urls` with 2-5 image URL items. Configure the shared inclusive image range using `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END`; the selected range must contain 2-5 images and exist on the listing. The same selected images (shuffled once and saved with the run for safe retries) are published as a multi-image Pin, a Facebook Page photo album, and an Instagram carousel. Facebook album publishing uploads each image as unpublished before creating one feed post with all photos attached; Instagram publishing creates carousel child containers and one parent carousel. See the official [Create Pin API](https://developer.pinterest.com/docs/api/v5/pins-create/) and [organic content guide](https://developers.pinterest.com/docs/work-with-organic-content-and-users/create-boards-and-pins/).
 
 
 ### Pinterest Sandbox mode
@@ -164,4 +198,67 @@ Content generation now removes boilerplate and repeated listing copy, normalizes
 
 ### Configurable Pinterest image range (v1.8.2)
 
-Set `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END` in `.env`. Both positions are 1-based and inclusive. Example: `1` to `3` selects images 1, 2 and 3; `2` to `5` selects images 2, 3, 4 and 5. Pinterest multi-image Pins require 2-5 images. Preview and publish use the same configured range, and the program stops without creating a Pin if the listing does not contain every selected image.
+Set `PINTEREST_IMAGE_START` and `PINTEREST_IMAGE_END` in `.env`. Both positions are 1-based and inclusive. Example: `1` to `3` selects images 1, 2 and 3; `2` to `5` selects images 2, 3, 4 and 5. The shared range is used by Pinterest multi-image Pins, Facebook Page photo albums, and Instagram carousels. Pinterest supports 2-5 images; Facebook and Instagram support up to 10. Keep the shared range at 2-5 so the same image set works across all three. Preview and publish use the same configured range, and the program stops before publishing if the listing does not contain every selected image.
+
+
+
+### First-image promotional text overlay (v1.9.7)
+
+The shared publisher adds the configurable top and bottom promotional labels to **the first image in the already-shuffled image order only**. This applies consistently to Pinterest (including Pinterest-only publishing), Facebook Page albums, and Instagram carousels. Remaining images are passed through unchanged. The selected source URLs saved for retry are not modified; Cloudinary generates the transformed delivery URL when publishing.
+
+The source image and label overlays are uploaded as separate Cloudinary assets using the API Key and API Secret configured locally. The original Etsy asset is not overwritten. The Cloudinary cloud name defaults to the account shown in the setup screenshots (`dgv72adr`).
+
+Add or adjust these optional settings in `.env`:
+
+```env
+CLOUDINARY_CLOUD_NAME=dgv72adr
+CLOUDINARY_TEXT_OVERLAY_ENABLED=true
+CLOUDINARY_TEXT_TOP=1 Set: 20% Off | 3 Sets: ???% Off ... Oops!
+CLOUDINARY_TEXT_BOTTOM=Free Shipping Worldwide · 3 Days Only
+CLOUDINARY_TEXT_FONT=Georgia
+CLOUDINARY_TEXT_FONT_SIZE=38
+CLOUDINARY_TEXT_BOLD=false
+CLOUDINARY_TEXT_COLOR=82434A
+CLOUDINARY_TEXT_BACKGROUND=F8F1E8
+CLOUDINARY_TEXT_BACKGROUND_OPACITY=86
+CLOUDINARY_TEXT_PADDING=10
+CLOUDINARY_TEXT_TOP_OFFSET=22
+CLOUDINARY_TEXT_BOTTOM_OFFSET=22
+```
+
+Set `CLOUDINARY_TEXT_OVERLAY_ENABLED=false` to disable the overlay without removing the other settings. The text background is a lightly translucent ivory label behind the lettering; no border or frame is added.
+
+
+### Pinterest Production Board + Section
+
+For Production, configure both `PINTEREST_BOARD_ID` and `PINTEREST_BOARD_SECTION_ID`. Pinterest Sections (for example, `Images` and `Videos`) are nested inside a Board; they are not separate Boards. Set `PINTEREST_BOARD_ID` to the parent Board, run `npm run pinterest:sections`, then copy the ID for the desired Section (for LCN image Pins, select `Images`) into `PINTEREST_BOARD_SECTION_ID`. The Production publisher validates that the Section belongs to the configured Board and includes `board_section_id` when creating Pins.
+
+
+## Cloudinary first-image text overlay (v1.9.8)
+
+The first image in the already-randomized image selection receives the two promotional text lines. This applies consistently to Pinterest, Facebook Page, and Instagram; the remaining images are unchanged. The original Etsy image is downloaded and uploaded as a separate Cloudinary asset. The original Etsy asset is not overwritten. Version 1.9.9 uses a synchronous eager derivative and verifies the resulting public image URL before passing it to a social platform.
+
+Add these values to your local `.env` (do not share or commit the API Secret):
+
+```env
+CLOUDINARY_CLOUD_NAME=dgv72adr
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+```
+
+Find the key pair in Cloudinary Console → Settings → API Keys. The Cloudinary API Secret is used locally to sign uploads; it is never printed to logs. The app no longer uses Cloudinary `image/fetch` delivery URLs, which returned HTTP 401 in the previous version. The API Secret stays in the local `.env` and is never printed to logs.
+
+
+## Cloudinary overlay reliability and label styling (v1.9.10)
+
+- Cloudinary now creates a synchronous eager derivative from a signed upload and the app verifies that the resulting image URL is publicly fetchable before any social platform receives it.
+- The top and bottom labels are uploaded as lightweight SVG overlays, centered by north/south gravity, with a translucent ivory background and fully opaque burgundy Georgia text. No border or frame is drawn.
+- Only digit runs are raised to the cap-height to correct Georgia's old-style numeral appearance; the wording, font family, color, font size, background opacity, padding and offsets remain configurable through the same `.env` settings. The app retries temporary Etsy image-download failures and clears failed in-memory cache entries so the next scheduler run can retry.
+- The overlay is applied only to the first image after the shared 1–4 image selection has been shuffled. The other three images remain unchanged. Pinterest, Facebook Page and Instagram use the same resulting image array.
+- Keep `PUBLISH_ENABLED=false` for the preview run. Preview must print `Cloudinary text overlay ready for first image` and return a Cloudinary `res.cloudinary.com/.../image/upload/...` URL in `imageUrls[0]` before live publishing is enabled.
+
+
+## Numeral baseline correction (v1.9.11)
+- Removed the manual vertical `dy` shift that lifted digits above the text baseline.
+- All characters now share the same SVG baseline; lining numerals are requested using OpenType features when supported by the selected font.
+- No changes to overlay text, font size, colors, background, padding, placement, image selection, or publishing behavior.

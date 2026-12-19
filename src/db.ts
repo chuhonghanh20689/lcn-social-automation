@@ -38,8 +38,11 @@ export function acquireRunLock(): boolean {
  try { db.prepare("INSERT INTO app_lock(name,locked_at) VALUES('scheduler',?)").run(now); return true; } catch { return false; }
 }
 export function releaseRunLock(){ db.prepare("DELETE FROM app_lock WHERE name='scheduler'").run(); }
-export function findIncompleteRun(section:string, ids:string[]): RunRow | undefined {
+export function findIncompleteRun(section:string, ids:string[], includeMeta=true): RunRow | undefined {
  if (!ids.length) return undefined;
  const q = ids.map(()=>'?').join(',');
- return db.prepare(`SELECT * FROM runs WHERE lower(section)=lower(?) AND listing_id IN (${q}) AND (pinterest_status!='posted' OR facebook_status!='posted' OR instagram_status!='posted') ORDER BY id DESC LIMIT 1`).get(section,...ids) as RunRow | undefined;
+ const incomplete = includeMeta
+  ? `(pinterest_status!='posted' OR facebook_status!='posted' OR instagram_status!='posted')`
+  : `pinterest_status!='posted'`;
+ return db.prepare(`SELECT * FROM runs WHERE lower(section)=lower(?) AND listing_id IN (${q}) AND ${incomplete} ORDER BY id ASC LIMIT 1`).get(section,...ids) as RunRow | undefined;
 }

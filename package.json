@@ -1,6 +1,6 @@
 {
   "name": "lcn-social-automation",
-  "version": "1.9.2",
+  "version": "1.9.12",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,9 +15,13 @@
     "etsy:sections:refresh:apply": "tsx src/etsy-sections-sync.ts --refresh-cache --apply",
     "pinterest:auth": "tsx src/pinterest-cli.ts auth",
     "pinterest:boards": "tsx src/pinterest-cli.ts boards",
+    "pinterest:sections": "tsx src/pinterest-cli.ts sections",
     "pinterest:account": "tsx src/pinterest-cli.ts account",
     "pinterest:preview": "tsx src/pinterest-cli.ts preview",
-    "pinterest:publish": "tsx src/pinterest-cli.ts publish"
+    "pinterest:publish": "tsx src/pinterest-cli.ts publish",
+    "meta:auth": "tsx src/meta-cli.ts auth",
+    "meta:account": "tsx src/meta-cli.ts account",
+    "meta:check": "tsx src/meta-cli.ts account"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
