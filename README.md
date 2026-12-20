@@ -262,3 +262,14 @@ Find the key pair in Cloudinary Console → Settings → API Keys. The Cloudinar
 - Removed the manual vertical `dy` shift that lifted digits above the text baseline.
 - All characters now share the same SVG baseline; lining numerals are requested using OpenType features when supported by the selected font.
 - No changes to overlay text, font size, colors, background, padding, placement, image selection, or publishing behavior.
+
+
+## Pinterest-only publishing (v1.9.13)
+
+Use this mode while Meta Developer access is unavailable. It calls Pinterest only; it does not call Facebook/Instagram or change the shared Google Sheet Status.
+
+- `npm run pinterest:only:preview` — preview one eligible listing; no Pin is created.
+- `npm run pinterest:only` — publish one multi-image Pin to the configured Pinterest Board/Section.
+- `run-pinterest-only.bat` — Windows launcher for the live Pinterest-only command.
+
+The selector ignores the shared Google Sheet Status and instead checks SQLite Pinterest history (`runs` and `pinterest_listing_posts`) to avoid reposting listings that already have a successful Pin. A successful Pinterest-only run is also recorded in `runs`, so the regular all-platform scheduler can later resume Facebook/Instagram without reposting Pinterest. The shared Sheet Status is intentionally unchanged. A leftover `pending` Pinterest attempt stops for manual verification rather than risking a duplicate.

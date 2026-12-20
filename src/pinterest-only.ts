@@ -155,12 +155,12 @@ export async function showBoardSections(): Promise<void> {
 }
 
 export async function runPinterestOnly(publish: boolean): Promise<void> {
+  // This entry point is deliberately Pinterest-only. It does not read Meta
+  // tokens, call Meta Graph API, or change the shared Google Sheet Status.
   assertPinterestEnvironment();
   requireBase();
   await ensurePinterestAccessToken();
 
-  // Resolve the target Board before doing any listing/content work. Production
-  // is strictly read-only here: it will never create a Board implicitly.
   const target = publish ? await requirePublishingTarget() : null;
   if (publish && isProductionPinterest()) {
     const sections = await listPinterestBoardSections(target!.boardId);
@@ -171,95 +171,82 @@ export async function runPinterestOnly(publish: boolean): Promise<void> {
 
   const imageStart = env.pinterestImageStart;
   const imageEnd = env.pinterestImageEnd;
-  if (
-    !Number.isInteger(imageStart) ||
-    !Number.isInteger(imageEnd) ||
-    imageStart < 1 ||
-    imageEnd < imageStart
-  ) {
-    throw new Error(
-      'Invalid Pinterest image range. Set PINTEREST_IMAGE_START >= 1 and PINTEREST_IMAGE_END >= PINTEREST_IMAGE_START. The listing image count is checked after Etsy data is loaded.',
-    );
+  if (!Number.isInteger(imageStart) || !Number.isInteger(imageEnd) || imageStart < 1 || imageEnd < imageStart) {
+    throw new Error('Invalid Pinterest image range. Set PINTEREST_IMAGE_START >= 1 and PINTEREST_IMAGE_END >= PINTEREST_IMAGE_START.');
   }
   if (imageEnd - imageStart + 1 < 2 || imageEnd - imageStart + 1 > 5) {
-    throw new Error(
-      'Pinterest multi-image Pins require a range containing 2 to 5 images. Choose an inclusive range such as 1-3 or 2-5.',
-    );
+    throw new Error('Pinterest multi-image Pins require a range containing 2 to 5 images. Choose an inclusive range such as 1-3 or 2-5.');
   }
 
-  if (!acquireRunLock()) {
-    throw new Error('Another LCN automation run is active. Stop it before running Pinterest.');
-  }
+  if (!acquireRunLock()) throw new Error('Another LCN automation run is active. Stop it before running Pinterest-only.');
 
   try {
     const all = await readListings();
-    const sectionRows = all.filter((row) => eq(row.section, env.activeSection));
-    if (!sectionRows.length) {
-      throw new Error(
-        `No listing rows found for ACTIVE_SECTION='${env.activeSection}'. Check exact Section spelling in .env.`,
-      );
-    }
+    // Do not filter by the shared Sheet Status: it represents the combined
+    // social workflow and may already say Posted while Meta is unavailable.
+    const sectionRows = all.filter(row => eq(row.section, env.activeSection));
+    if (!sectionRows.length) throw new Error(`No listing rows found for ACTIVE_SECTION='${env.activeSection}'. Check exact Section spelling in .env.`);
 
-    const pending = sectionRows.filter((row) => !eq(row.status, 'Posted'));
-    if (!pending.length) {
-      throw new Error(
-        `No unposted listing remains in section '${env.activeSection}'. This Pinterest-only command will not reset the shared Status column.`,
-      );
-    }
-
-    const alreadyPosted = new Set(
-      (
-        db
-          .prepare(
-            "SELECT DISTINCT listing_id FROM pinterest_listing_posts WHERE lower(section)=lower(?) AND status='posted'",
-          )
-          .all(env.activeSection) as { listing_id: string }[]
-      ).map((row) => row.listing_id),
-    );
-    const eligible = pending.filter((row) => !alreadyPosted.has(row.id));
+    const postedFromRuns = new Set((db.prepare(
+      "SELECT DISTINCT listing_id FROM runs WHERE lower(section)=lower(?) AND pinterest_status='posted'",
+    ).all(env.activeSection) as { listing_id: string }[]).map(row => row.listing_id));
+    const postedFromPinterestOnly = new Set((db.prepare(
+      "SELECT DISTINCT listing_id FROM pinterest_listing_posts WHERE lower(section)=lower(?) AND status='posted'",
+    ).all(env.activeSection) as { listing_id: string }[]).map(row => row.listing_id));
+    const postedIds = new Set([...postedFromRuns, ...postedFromPinterestOnly]);
+    const eligible = sectionRows.filter(row => !postedIds.has(row.id));
     if (!eligible.length) {
-      throw new Error(
-        `All currently unposted listings in '${env.activeSection}' already have a successful Pinterest Pin recorded in SQLite. No duplicate Pin created.`,
-      );
+      throw new Error(`Every listing in '${env.activeSection}' already has a successful Pinterest Pin recorded in SQLite. No duplicate Pin created.`);
     }
 
     const row = pick(eligible);
     console.log(`Selected listing ${row.id} | ${row.title} | Section: ${row.section}`);
 
-    const listing = await getListing(row.id);
-    // Etsy image URLs are normalized to strings by getListing(); keep the
-    // explicit type here so strict TypeScript does not infer unknown/any.
-    const selectedImages: string[] = (listing.images as string[]).slice(imageStart - 1, imageEnd);
-    const shuffledImages = shuffle<{ url: string; sourcePosition: number }>(
-      selectedImages.map((url: string, index: number) => ({
-        url,
-        sourcePosition: imageStart + index,
-      })),
-    );
-    const images = shuffledImages.map((image) => image.url);
-    const expectedCount = imageEnd - imageStart + 1;
-
-    if (images.length !== expectedCount) {
-      throw new Error(
-        `Listing ${row.id} has only ${listing.images.length} accessible images; configured range ${imageStart}-${imageEnd} requires ${expectedCount} images. No Pin created.`,
-      );
+    // Reuse the saved media/copy for a known failed run. If a previous process
+    // stopped while the request was pending, do not risk creating a duplicate.
+    const existingRun = db.prepare(
+      "SELECT * FROM runs WHERE lower(section)=lower(?) AND listing_id=? AND pinterest_status!='posted' ORDER BY id DESC LIMIT 1",
+    ).get(env.activeSection, row.id) as any;
+    if (existingRun?.pinterest_status === 'pending') {
+      throw new Error(`Listing ${row.id} has a Pinterest run left in 'pending' state. The previous request may have reached Pinterest before the process stopped. Check Pinterest manually before retrying to avoid a duplicate Pin.`);
     }
 
-    const copy = await generateCopy({ ...listing, section: row.section });
+    const listing = await getListing(row.id);
+    let images: string[];
+    let copy: any;
+    let runId: number | undefined;
+
+    if (existingRun?.pinterest_status === 'failed') {
+      const saved = JSON.parse(existingRun.content_json);
+      images = Array.isArray(saved._selectedImageUrls) && saved._selectedImageUrls.length
+        ? saved._selectedImageUrls
+        : [existingRun.image_url];
+      copy = { ...saved };
+      delete copy._selectedImageUrls;
+      runId = Number(existingRun.id);
+      console.log(`Resuming failed Pinterest attempt from run ${runId} with its originally saved images and copy.`);
+    } else {
+      const selectedImages: string[] = (listing.images as string[]).slice(imageStart - 1, imageEnd);
+      const shuffledImages = shuffle<{ url: string; sourcePosition: number }>(
+        selectedImages.map((url: string, index: number) => ({ url, sourcePosition: imageStart + index })),
+      );
+      images = shuffledImages.map(image => image.url);
+      const expectedCount = imageEnd - imageStart + 1;
+      if (images.length !== expectedCount) {
+        throw new Error(`Listing ${row.id} has only ${listing.images.length} accessible images; configured range ${imageStart}-${imageEnd} requires ${expectedCount} images. No Pin created.`);
+      }
+      copy = await generateCopy({ ...listing, section: row.section });
+      console.log('Randomized Pin image order (source image positions): ' + shuffledImages.map(image => image.sourcePosition).join(', '));
+    }
+
     const description = copy.pinterestDescription;
     const validation = validateCopy(copy);
-    const chars = Object.fromEntries(
-      validation.map((item) => [
-        item.field,
-        { characters: item.count, maximum: item.max, valid: item.valid },
-      ]),
-    );
+    const chars = Object.fromEntries(validation.map(item => [
+      item.field,
+      { characters: item.count, maximum: item.max, valid: item.valid },
+    ]));
 
-    console.log(`Images selected from Etsy range ${imageStart}-${imageEnd}: ${images.length}`);
-    console.log(
-      'Randomized Pin image order (source image positions): ' +
-        shuffledImages.map((image) => image.sourcePosition).join(', '),
-    );
+    console.log(`Images selected: ${images.length}`);
     console.log(`Pinterest title (${copy.pinterestTitle.length}/100): ${copy.pinterestTitle}`);
     console.log(`Pinterest description (${description.length}/350): ${description}`);
     console.log('Exact character validation (spaces, punctuation, hashtags, line breaks and URLs included):');
@@ -269,21 +256,15 @@ export async function runPinterestOnly(publish: boolean): Promise<void> {
 
     if (!publish) {
       console.log('\nPREVIEW ONLY — no Pinterest Pin was created and Google Sheet Status was not changed.');
-      console.log(
-        JSON.stringify(
-          {
-            listingId: row.id,
-            section: row.section,
-            images,
-            content: copy,
-            characterCounts: chars,
-            boardId: env.pinterestBoard || '(not configured — preview only)',
-            boardSectionId: env.pinterestBoardSection || '(not configured — preview only)',
-          },
-          null,
-          2,
-        ),
-      );
+      console.log(JSON.stringify({
+        listingId: row.id,
+        section: row.section,
+        images,
+        content: copy,
+        characterCounts: chars,
+        boardId: env.pinterestBoard || '(not configured — preview only)',
+        boardSectionId: env.pinterestBoardSection || '(not configured — preview only)',
+      }, null, 2));
       return;
     }
 
@@ -291,26 +272,32 @@ export async function runPinterestOnly(publish: boolean): Promise<void> {
     console.log(`Publishing to Pinterest Board ID: ${boardId}`);
     if (sectionId) console.log(`Publishing to Pinterest Section ID: ${sectionId}`);
 
-    const inserted = db
-      .prepare(
-        'INSERT INTO pinterest_listing_posts(listing_id,section,status,image_urls_json,content_json) VALUES(?,?,?,?,?)',
-      )
-      .run(row.id, row.section, 'pending', JSON.stringify(images), JSON.stringify(copy));
-    const runId = Number(inserted.lastInsertRowid);
+    if (runId === undefined) {
+      const insertedRun = db.prepare(
+        'INSERT INTO runs(listing_id,section,image_url,content_json) VALUES(?,?,?,?)',
+      ).run(row.id, row.section, images[0], JSON.stringify({ ...copy, _selectedImageUrls: images }));
+      runId = Number(insertedRun.lastInsertRowid);
+    } else {
+      db.prepare("UPDATE runs SET pinterest_status='pending' WHERE id=?").run(runId);
+    }
+
+    const inserted = db.prepare(
+      'INSERT INTO pinterest_listing_posts(listing_id,section,status,image_urls_json,content_json) VALUES(?,?,?,?,?)',
+    ).run(row.id, row.section, 'pending', JSON.stringify(images), JSON.stringify(copy));
+    const pinterestOnlyId = Number(inserted.lastInsertRowid);
 
     try {
       const pinId = await pinterestMultiImage(images, copy.pinterestTitle, description, listing.url, sectionId);
-      db
-        .prepare("UPDATE pinterest_listing_posts SET status='posted',pinterest_pin_id=? WHERE id=?")
-        .run(pinId, runId);
+      db.prepare("UPDATE runs SET pinterest_status='posted',pinterest_post_id=? WHERE id=?").run(pinId, runId);
+      db.prepare("UPDATE pinterest_listing_posts SET status='posted',pinterest_pin_id=? WHERE id=?").run(pinId, pinterestOnlyId);
+      const markUsed = db.prepare('INSERT OR IGNORE INTO image_usage(listing_id,image_url) VALUES(?,?)');
+      for (const usedImage of images) markUsed.run(row.id, usedImage);
       console.log(`SUCCESS: Pinterest multi-image Pin created. Pin ID: ${pinId}`);
-      console.log(
-        'Google Sheet Status remains unchanged because Facebook and Instagram have not been published yet.',
-      );
+      console.log('Facebook and Instagram were not called. Google Sheet Status remains unchanged.');
+      console.log('The saved run allows Facebook/Instagram to resume later without reposting this Pinterest Pin.');
     } catch (error) {
-      db
-        .prepare("UPDATE pinterest_listing_posts SET status='failed',error=? WHERE id=?")
-        .run(String(error), runId);
+      db.prepare("UPDATE runs SET pinterest_status='failed',error=COALESCE(error,'') || ? WHERE id=?").run(`\nPinterest-only: ${String(error)}`, runId);
+      db.prepare("UPDATE pinterest_listing_posts SET status='failed',error=? WHERE id=?").run(String(error), pinterestOnlyId);
       throw error;
     }
   } finally {

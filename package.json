@@ -1,6 +1,6 @@
 {
   "name": "lcn-social-automation",
-  "version": "1.9.12",
+  "version": "1.9.13",
   "private": true,
   "type": "module",
   "scripts": {
@@ -21,7 +21,9 @@
     "pinterest:publish": "tsx src/pinterest-cli.ts publish",
     "meta:auth": "tsx src/meta-cli.ts auth",
     "meta:account": "tsx src/meta-cli.ts account",
-    "meta:check": "tsx src/meta-cli.ts account"
+    "meta:check": "tsx src/meta-cli.ts account",
+    "pinterest:only:preview": "tsx src/pinterest-only-cli.ts",
+    "pinterest:only": "tsx src/pinterest-only-cli.ts --publish"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
