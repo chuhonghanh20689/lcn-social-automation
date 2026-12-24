@@ -1,6 +1,6 @@
 import { env } from './config.js';
 import { db, acquireRunLock, releaseRunLock } from './db.js';
-import { readListings } from './providers/sheets.js';
+import { readListings, readCampaignCalendar, readSocialTracking, appendSocialTracking, readSocialBatchState, writeSocialBatchState } from './providers/sheets.js';
 import { getListing } from './providers/etsy.js';
 import { generateCopy, validateCopy } from './services/content.js';
 import {
@@ -31,6 +31,7 @@ function requireBase() {
   const missing: string[] = [];
   for (const [key, value] of Object.entries({
     GOOGLE_SHEET_ID: env.sheetId,
+    CALENDAR_SPREADSHEET_ID: env.calendarSheetId,
     GOOGLE_CLIENT_ID: env.googleClientId,
     GOOGLE_CLIENT_SECRET: env.googleClientSecret,
     GOOGLE_REFRESH_TOKEN: env.googleRefreshToken,
@@ -38,7 +39,6 @@ function requireBase() {
     ETSY_API_SHARED_SECRET: env.etsySecret,
     ETSY_ACCESS_TOKEN: env.etsyAccess,
     ETSY_REFRESH_TOKEN: env.etsyRefresh,
-    ACTIVE_SECTION: env.activeSection,
   })) {
     if (!value) missing.push(key);
   }
@@ -182,31 +182,52 @@ export async function runPinterestOnly(publish: boolean): Promise<void> {
 
   try {
     const all = await readListings();
-    // Do not filter by the shared Sheet Status: it represents the combined
-    // social workflow and may already say Posted while Meta is unavailable.
-    const sectionRows = all.filter(row => eq(row.section, env.activeSection));
-    if (!sectionRows.length) throw new Error(`No listing rows found for ACTIVE_SECTION='${env.activeSection}'. Check exact Section spelling in .env.`);
-
-    const postedFromRuns = new Set((db.prepare(
-      "SELECT DISTINCT listing_id FROM runs WHERE lower(section)=lower(?) AND pinterest_status='posted'",
-    ).all(env.activeSection) as { listing_id: string }[]).map(row => row.listing_id));
-    const postedFromPinterestOnly = new Set((db.prepare(
-      "SELECT DISTINCT listing_id FROM pinterest_listing_posts WHERE lower(section)=lower(?) AND status='posted'",
-    ).all(env.activeSection) as { listing_id: string }[]).map(row => row.listing_id));
-    const postedIds = new Set([...postedFromRuns, ...postedFromPinterestOnly]);
-    const eligible = sectionRows.filter(row => !postedIds.has(row.id));
-    if (!eligible.length) {
-      throw new Error(`Every listing in '${env.activeSection}' already has a successful Pinterest Pin recorded in SQLite. No duplicate Pin created.`);
+    const calendar = await readCampaignCalendar();
+    const tracking = await readSocialTracking();
+    const monthNow = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Ho_Chi_Minh', month: 'numeric' }).format(new Date()));
+    let batch = await readSocialBatchState();
+    if (!/^\\d{4}-\\d{2}$/.test(batch)) {
+      const year = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric' }).format(new Date()));
+      batch = `${year}-${String(monthNow).padStart(2, '0')}`;
+      if (publish) await writeSocialBatchState(batch);
     }
-
+    const getProcessed = (value: string) => new Set(tracking.slice(1)
+      .filter(r => r[0] === value && ['POSTED', 'ERROR'].includes(String(r[4] || '').toUpperCase()))
+      .map(r => String(r[1])));
+    let sectionOrder = calendar.get(Number(batch.slice(5, 7))) || calendar.get(monthNow);
+    if (!sectionOrder) throw new Error(`Campaign Calendar has no section plan for batch ${batch}.`);
+    let chosenSection = '';
+    let eligible: typeof all = [];
+    const chooseSection = (sections: string[], processed: Set<string>) => {
+      for (const section of sections) {
+        const candidates = all.filter(row => eq(row.section, section) && !processed.has(row.id));
+        if (candidates.length) return { section, candidates };
+      }
+      return { section: '', candidates: [] as typeof all };
+    };
+    let selection = chooseSection(sectionOrder, getProcessed(batch));
+    if (!selection.section) {
+      const [year, month] = batch.split('-').map(Number);
+      const nextBatch = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+      const nextSections = calendar.get(Number(nextBatch.slice(5, 7)));
+      if (!nextSections) throw new Error(`Batch ${batch} is complete, but Calendar has no plan for ${nextBatch}.`);
+      console.log(`Pinterest campaign batch ${batch} completed. Advancing to ${nextBatch}.`);
+      batch = nextBatch;
+      if (publish) await writeSocialBatchState(batch);
+      sectionOrder = nextSections;
+      selection = chooseSection(sectionOrder, getProcessed(batch));
+    }
+    chosenSection = selection.section;
+    eligible = selection.candidates;
+    if (!chosenSection || !eligible.length) throw new Error(`No eligible Pinterest listing remains in batch ${batch}.`);
     const row = pick(eligible);
-    console.log(`Selected listing ${row.id} | ${row.title} | Section: ${row.section}`);
+    console.log(`Campaign batch ${batch} | Priority section ${chosenSection} | Selected listing ${row.id} | ${row.title}`);
 
     // Reuse the saved media/copy for a known failed run. If a previous process
     // stopped while the request was pending, do not risk creating a duplicate.
     const existingRun = db.prepare(
       "SELECT * FROM runs WHERE lower(section)=lower(?) AND listing_id=? AND pinterest_status!='posted' ORDER BY id DESC LIMIT 1",
-    ).get(env.activeSection, row.id) as any;
+    ).get(chosenSection, row.id) as any;
     if (existingRun?.pinterest_status === 'pending') {
       throw new Error(`Listing ${row.id} has a Pinterest run left in 'pending' state. The previous request may have reached Pinterest before the process stopped. Check Pinterest manually before retrying to avoid a duplicate Pin.`);
     }
@@ -292,7 +313,9 @@ export async function runPinterestOnly(publish: boolean): Promise<void> {
       db.prepare("UPDATE pinterest_listing_posts SET status='posted',pinterest_pin_id=? WHERE id=?").run(pinId, pinterestOnlyId);
       const markUsed = db.prepare('INSERT OR IGNORE INTO image_usage(listing_id,image_url) VALUES(?,?)');
       for (const usedImage of images) markUsed.run(row.id, usedImage);
+      await appendSocialTracking({ batch, listingId: row.id, title: row.title, section: row.section, status: 'POSTED', error: '', createdAt: new Date().toISOString() });
       console.log(`SUCCESS: Pinterest multi-image Pin created. Pin ID: ${pinId}`);
+      console.log(`Recorded ${row.id} as POSTED in SOCIAL_TRACKING for batch ${batch}.`);
       console.log('Facebook and Instagram were not called. Google Sheet Status remains unchanged.');
       console.log('The saved run allows Facebook/Instagram to resume later without reposting this Pinterest Pin.');
     } catch (error) {

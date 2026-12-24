@@ -273,3 +273,26 @@ Use this mode while Meta Developer access is unavailable. It calls Pinterest onl
 - `run-pinterest-only.bat` — Windows launcher for the live Pinterest-only command.
 
 The selector ignores the shared Google Sheet Status and instead checks SQLite Pinterest history (`runs` and `pinterest_listing_posts`) to avoid reposting listings that already have a successful Pin. A successful Pinterest-only run is also recorded in `runs`, so the regular all-platform scheduler can later resume Facebook/Instagram without reposting Pinterest. The shared Sheet Status is intentionally unchanged. A leftover `pending` Pinterest attempt stops for manual verification rather than risking a duplicate.
+
+
+## Campaign Calendar batches (LCN Site-aligned)
+
+Social now reads its monthly section order from a separate Google Spreadsheet using
+`CALENDAR_SPREADSHEET_ID` and `CALENDAR_SHEET_NAME` (default `Trang tính1`).
+It tracks completed listings independently of the Listing Management `Status` column
+in `SOCIAL_TRACKING` (default tab) and stores the active batch in `SOCIAL_STATE`.
+The two tabs are created automatically in the Listing Management spreadsheet when
+publishing is enabled. A listing is selected randomly from the first calendar section
+with unprocessed listings. The next month batch begins immediately when every listing
+in all sections for the current batch has a `POSTED` or `ERROR` tracking entry.
+Partial platform failures remain in the local SQLite run table and are retried without
+duplicating platforms that already succeeded.
+
+
+## Updated Windows launchers
+
+- `preview-pinterest-only.bat`: preview the Calendar-selected listing; does not publish.
+- `run-pinterest-only.bat`: publish Pinterest only; does not call Facebook or Instagram. Successful Pins are recorded in `SOCIAL_TRACKING` for the active batch.
+- `run-lcn-social.bat`: one full social run (Pinterest, Facebook, Instagram).
+- `start-scheduler.bat`: keep the automatic daily scheduler running.
+All publishing entry points now use Campaign Calendar batch selection; `ACTIVE_SECTION` is no longer required for Pinterest-only selection.

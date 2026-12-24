@@ -1,7 +1,7 @@
 import 'dotenv/config';
 const num = (v: string | undefined, fallback: number) => v && Number.isFinite(Number(v)) ? Number(v) : fallback;
 export const env = {
-  sheetId: process.env.GOOGLE_SHEET_ID || '', sheetGid: num(process.env.GOOGLE_SHEET_GID, 0),
+  sheetId: process.env.GOOGLE_SHEET_ID || '', calendarSheetId: process.env.CALENDAR_SPREADSHEET_ID || process.env.GOOGLE_CALENDAR_SHEET_ID || '', calendarSheetName: process.env.CALENDAR_SHEET_NAME || 'Trang tính1', socialTrackingTab: process.env.SOCIAL_TRACKING_TAB || 'SOCIAL_TRACKING', socialStateTab: process.env.SOCIAL_STATE_TAB || 'SOCIAL_STATE', sheetGid: num(process.env.GOOGLE_SHEET_GID, 0),
   googleClientId: process.env.GOOGLE_CLIENT_ID || '', googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '', googleRefreshToken: process.env.GOOGLE_REFRESH_TOKEN || '',
   activeSection: process.env.ACTIVE_SECTION || '', dailyPosts: num(process.env.DAILY_POSTS, 3), timezone: process.env.TIMEZONE || 'Asia/Ho_Chi_Minh',
   times: (process.env.POST_TIMES || '09:15,14:30,21:10').split(',').map(x => x.trim()).filter(Boolean),
@@ -38,6 +38,7 @@ export const env = {
 export function assertConfig() {
   const missing: string[] = [];
   if (!env.sheetId) missing.push('GOOGLE_SHEET_ID');
+  if (!env.calendarSheetId) missing.push('CALENDAR_SPREADSHEET_ID');
   if (!env.googleClientId) missing.push('GOOGLE_CLIENT_ID');
   if (!env.googleClientSecret) missing.push('GOOGLE_CLIENT_SECRET');
   if (!env.googleRefreshToken) missing.push('GOOGLE_REFRESH_TOKEN');

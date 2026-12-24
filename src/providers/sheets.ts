@@ -88,3 +88,52 @@ export async function updateSections(updates: Array<{ row: number; section: stri
   const data = updates.map(x => ({ range: cell(tab, columnMap!.section, x.row), values: [[x.section]] }));
   await api.spreadsheets.values.batchUpdate({ spreadsheetId: env.sheetId, requestBody: { valueInputOption: 'RAW', data } });
 }
+
+
+// Campaign Calendar + social batch tracking. This is independent of the listing
+// Status column, which remains the publication-completion indicator only.
+async function readGrid(spreadsheetId: string, range: string): Promise<string[][]> {
+  const r = await api.spreadsheets.values.get({ spreadsheetId, range });
+  return (r.data.values || []).map(row => row.map(v => String(v ?? '')));
+}
+async function ensureAuxTab(spreadsheetId: string, name: string, headers: string[]): Promise<void> {
+  const meta = await api.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties.title' });
+  const exists = (meta.data.sheets || []).some(s => s.properties?.title === name);
+  if (!exists) await api.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ addSheet: { properties: { title: name } } }] } });
+  const current = await readGrid(spreadsheetId, `'${name.replace(/'/g, "''")}'!A1:${numberToCol(headers.length)}1`);
+  if (!current.length || !current[0].some(Boolean)) {
+    await api.spreadsheets.values.update({ spreadsheetId, range: `'${name.replace(/'/g, "''")}'!A1`, valueInputOption: 'RAW', requestBody: { values: [headers] } });
+  }
+}
+export async function readCampaignCalendar(): Promise<Map<number,string[]>> {
+  if (!env.calendarSheetId) throw new Error('CALENDAR_SPREADSHEET_ID is required.');
+  const rows = await readGrid(env.calendarSheetId, `'${env.calendarSheetName.replace(/'/g, "''")}'!A:B`);
+  const result = new Map<number,string[]>();
+  for (const r of rows.slice(1)) {
+    const month = Number(r[0]);
+    const sections = String(r[1] || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (month >= 1 && month <= 12 && sections.length) result.set(month, sections);
+  }
+  if (!result.size) throw new Error(`No valid month/section rows found in Calendar tab '${env.calendarSheetName}' columns A:B.`);
+  return result;
+}
+export type SocialBatchRecord = { batch:string; listingId:string; title:string; section:string; status:string; error:string; createdAt:string; };
+export async function readSocialTracking(): Promise<string[][]> {
+  await ensureAuxTab(env.sheetId, env.socialTrackingTab, ['Batch','Listing ID','Title','Section','Status','Error','Created At','Run ID']);
+  return readGrid(env.sheetId, `'${env.socialTrackingTab.replace(/'/g, "''")}'!A:H`);
+}
+export async function appendSocialTracking(record: SocialBatchRecord): Promise<void> {
+  await api.spreadsheets.values.append({ spreadsheetId: env.sheetId, range: `'${env.socialTrackingTab.replace(/'/g, "''")}'!A:H`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [[record.batch,record.listingId,record.title,record.section,record.status,record.error,record.createdAt, '']] } });
+}
+export async function readSocialBatchState(): Promise<string> {
+  await ensureAuxTab(env.sheetId, env.socialStateTab, ['Key','Value']);
+  const rows = await readGrid(env.sheetId, `'${env.socialStateTab.replace(/'/g, "''")}'!A:B`);
+  return String(rows.slice(1).find(r => r[0] === 'current_batch')?.[1] || '');
+}
+export async function writeSocialBatchState(batch: string): Promise<void> {
+  await ensureAuxTab(env.sheetId, env.socialStateTab, ['Key','Value']);
+  const rows = await readGrid(env.sheetId, `'${env.socialStateTab.replace(/'/g, "''")}'!A:B`);
+  const index = rows.findIndex(r => r[0] === 'current_batch');
+  if (index >= 0) await api.spreadsheets.values.update({ spreadsheetId: env.sheetId, range: `'${env.socialStateTab.replace(/'/g, "''")}'!B${index+1}`, valueInputOption: 'RAW', requestBody: { values: [[batch]] } });
+  else await api.spreadsheets.values.append({ spreadsheetId: env.sheetId, range: `'${env.socialStateTab.replace(/'/g, "''")}'!A:B`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [['current_batch',batch]] } });
+}

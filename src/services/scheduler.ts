@@ -1,6 +1,6 @@
 import { env } from '../config.js';
 import { db, findIncompleteRun, acquireRunLock, releaseRunLock, RunRow } from '../db.js';
-import { readListings, updateStatus, resetSectionStatus } from '../providers/sheets.js';
+import { readListings, updateStatus, readCampaignCalendar, readSocialTracking, appendSocialTracking, readSocialBatchState, writeSocialBatchState } from '../providers/sheets.js';
 import { getListing } from '../providers/etsy.js';
 import { generateCopy, validateCopy } from './content.js';
 import { applyFirstImageTextOverlay } from './image-overlay.js';
@@ -15,23 +15,43 @@ export async function runOne(){
   const metaExpired = env.metaUserTokenExpiresAt > 0 && env.metaUserTokenExpiresAt <= Date.now();
   if (metaExpired) console.warn('META USER TOKEN EXPIRED: Facebook and Instagram are paused; Pinterest will continue.');
   let all=await readListings();
-  let sectionRows=all.filter(x=>eq(x.section,env.activeSection));
-  if(!sectionRows.length)throw new Error(`No listing found in Section '${env.activeSection}'. Check the Section cells and ACTIVE_SECTION.`);
-  // Resume any incomplete publication BEFORE checking/resetting the sheet cycle.
-  let incomplete=env.publish ? findIncompleteRun(env.activeSection,sectionRows.map(x=>x.id),!metaExpired) : undefined;
-  let row= incomplete ? sectionRows.find(x=>x.id===incomplete!.listing_id) : undefined;
-  if(!row){
-   let pending=sectionRows.filter(x=>!eq(x.status,'Posted'));
-   if(!pending.length){
-    console.log(`Section '${env.activeSection}' is exhausted. Resetting Status for this section only.`);
-    await resetSectionStatus(env.activeSection);
-    all=await readListings(); sectionRows=all.filter(x=>eq(x.section,env.activeSection));
-    pending=sectionRows.filter(x=>!eq(x.status,'Posted'));
-   }
-   if(!pending.length)throw new Error(`No eligible listing remains in '${env.activeSection}'.`);
-   row=pick(pending);
+  const calendar=await readCampaignCalendar();
+  const tracking=await readSocialTracking();
+  const monthNow=Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Ho_Chi_Minh',month:'numeric'}).format(new Date()));
+  let batch=await readSocialBatchState();
+  if(!/^\d{4}-\d{2}$/.test(batch)) {
+   const year=Number(new Intl.DateTimeFormat('en',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric'}).format(new Date()));
+   batch=`${year}-${String(monthNow).padStart(2,'0')}`;
+   if(env.publish) await writeSocialBatchState(batch);
   }
-  console.log(`${incomplete?'Resuming':'Selected'} listing ${row.id}: ${row.title} [${env.activeSection}]`);
+  const processed=new Set(tracking.slice(1).filter(r=>r[0]===batch&&['POSTED','ERROR'].includes(String(r[4]||'').toUpperCase())).map(r=>String(r[1])));
+  let sectionOrder=calendar.get(Number(batch.slice(5,7))) || calendar.get(monthNow);
+  if(!sectionOrder) throw new Error(`Campaign Calendar has no section plan for month ${batch.slice(5,7)}.`);
+  let chosenSection='';
+  let sectionRows: typeof all=[];
+  for(const section of sectionOrder){
+   const remaining=all.filter(x=>eq(x.section,section)&&!processed.has(x.id));
+   if(remaining.length){chosenSection=section;sectionRows=remaining;break;}
+  }
+  // Batch advances by completion, not by the calendar date.
+  if(!chosenSection){
+   const [y,m]=batch.split('-').map(Number);
+   const next=m===12?`${y+1}-01`:`${y}-${String(m+1).padStart(2,'0')}`;
+   const nextSections=calendar.get(Number(next.slice(5,7)));
+   if(!nextSections) throw new Error(`All sections in batch ${batch} are processed, but Calendar has no plan for next batch ${next}.`);
+   console.log(`Social campaign batch ${batch} completed. Advancing to ${next}.`);
+   batch=next;
+   if(env.publish) await writeSocialBatchState(batch);
+   sectionOrder=nextSections;
+   const nextProcessed=new Set(tracking.slice(1).filter(r=>r[0]===batch&&['POSTED','ERROR'].includes(String(r[4]||'').toUpperCase())).map(r=>String(r[1])));
+   for(const section of sectionOrder){const remaining=all.filter(x=>eq(x.section,section)&&!nextProcessed.has(x.id));if(remaining.length){chosenSection=section;sectionRows=remaining;break;}}
+  }
+  if(!chosenSection||!sectionRows.length) throw new Error(`No eligible listing remains in social batch ${batch}.`);
+  // Resume a partial platform run before selecting a new listing.
+  let incomplete=env.publish ? findIncompleteRun(chosenSection,sectionRows.map(x=>x.id),!metaExpired) : undefined;
+  let row= incomplete ? sectionRows.find(x=>x.id===incomplete!.listing_id) : undefined;
+  if(!row) row=pick(sectionRows);
+  console.log(`${incomplete?'Resuming':'Selected'} listing ${row.id}: ${row.title} [${chosenSection}]`);
   let listing:any, image:string, imageUrls:string[], content:any, runId:number;
   if(incomplete){
    listing=await getListing(row.id);
@@ -80,6 +100,9 @@ export async function runOne(){
   const final=db.prepare('SELECT pinterest_status,facebook_status,instagram_status FROM runs WHERE id=?').get(runId) as any;
   if(final.pinterest_status==='posted'&&(metaExpired||(final.facebook_status==='posted'&&final.instagram_status==='posted'))){
    await updateStatus(row.row,'Posted');
+   const alreadyTracked=tracking.slice(1).some(r=>r[0]===batch&&String(r[1])===row!.id&&['POSTED','ERROR'].includes(String(r[4]||'').toUpperCase()));
+   if(!alreadyTracked) await appendSocialTracking({batch,listingId:row.id,title:row.title,section:row.section,status:'POSTED',error:'',createdAt:new Date().toISOString()});
+
    const markUsed=db.prepare('INSERT OR IGNORE INTO image_usage(listing_id,image_url) VALUES(?,?)');
    for(const usedImage of imageUrls)markUsed.run(row.id,usedImage);
    console.log(metaExpired ? `Pinterest posted; Meta paused because its recorded user token expired. Sheet row ${row.row} marked Posted; pending Meta posts remain recoverable after re-authorization.` : `All three platforms posted. Sheet row ${row.row} marked Posted.`);
